@@ -36,8 +36,8 @@ import yaml from "@shikijs/langs/yaml";
 import darkPlus from "@shikijs/themes/dark-plus";
 import lightPlus from "@shikijs/themes/light-plus";
 import { diffWordsWithSpace } from "diff";
-import { createHighlighterCoreSync, type HighlighterCore } from "shiki/core";
-import { createJavaScriptRegexEngine } from "shiki/engine/javascript";
+import { createHighlighterCore, type HighlighterCore } from "shiki/core";
+import { createOnigurumaEngine } from "shiki/engine/oniguruma";
 
 const MARK = "●";
 
@@ -277,9 +277,8 @@ function pythonModules(code: string, path: string): Set<string> {
 function shikiLines(code: string, path: string, palette: Palette): string[] | undefined {
 	const name = path.split("/").pop() ?? "";
 	const lang = FILE_TO_LANG[name] ?? EXT_TO_LANG[name.split(".").pop()?.toLowerCase() ?? ""];
-	if (!lang) return undefined;
+	if (!lang || !shiki) return undefined;
 	try {
-		shiki ??= createHighlighterCoreSync({ themes: SHIKI_THEMES, langs: SHIKI_LANGS, engine: createJavaScriptRegexEngine() });
 		const modules = lang === "python" ? pythonModules(code, path) : undefined;
 		const paint = (hex: string, text: string, italic = false) => {
 			const [r, g, b] = palette.adjust(hex);
@@ -376,17 +375,12 @@ class DiffView implements Component {
 		path = "",
 	) {
 		const palette = (this.palette = paletteFor(theme));
-		// Highlight each side of the diff as one snippet so multi-line strings and docstrings color correctly
+		// Highlight all bodies as one snippet so multi-line strings and docstrings color correctly
 		const bodies = lines.map((line) => (/^[+\- ]\s*\d*\s(.*)$/.exec(line)?.[1] ?? line.slice(1)).replace(/\t/g, "    "));
+		const code = bodies.join("\n");
 		const lang = getLanguageFromPath(path);
-		const side = (skip: string) => {
-			const index = lines.flatMap((line, i) => (line[0] === skip ? [] : [i]));
-			const code = index.map((i) => bodies[i]).join("\n");
-			const highlighted = shikiLines(code, path, palette) ?? (lang ? highlightCode(code, lang) : []);
-			return highlighted.length === index.length ? new Map(index.map((i, k) => [i, highlighted[k]])) : undefined;
-		};
-		const [before, after] = [side("+"), side("-")];
-		this.highlighted = bodies.map((b, i) => (lines[i][0] === "-" ? before : after)?.get(i) ?? theme.fg("toolTitle", b));
+		const highlighted = shikiLines(code, path, palette) ?? (lang ? highlightCode(code, lang) : []);
+		this.highlighted = highlighted.length === bodies.length ? highlighted : bodies.map((b) => theme.fg("toolTitle", b));
 
 		// Pair each run of removed lines with the added run right after it, line by line, and mark the changed words
 		for (let i = 0; i < lines.length; ) {
@@ -459,7 +453,8 @@ function oneLine(lines: string[], suffix = ""): Component {
 	};
 }
 
-export default function (pi: ExtensionAPI) {
+export default async function (pi: ExtensionAPI) {
+	shiki ??= await createHighlighterCore({ themes: SHIKI_THEMES, langs: SHIKI_LANGS, engine: createOnigurumaEngine(import("shiki/wasm")) }).catch(() => undefined);
 	// Tells pi-background that its ctrl+b hint goes under the running command's row, drawn below
 	(globalThis as any)[Symbol.for("pi-polish.showsMoveHint")] = true;
 	const cwd = process.cwd();

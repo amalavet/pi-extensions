@@ -68,6 +68,21 @@ test("an edit shows what changed as a diff under the row", async () => {
 	await pi.dispose();
 });
 
+test("an edit diff with Go that stalls Shiki's JavaScript regex engine still draws", async () => {
+	const pi = await startPi({ extensions });
+	const claims = '	r.AccessTokenClaims = &authn.Claims[authn.AccessTokenClaims]{Rest: authn.AccessTokenClaims{ServiceIdentity: "provisioning.grafana.app"}}';
+	writeFileSync(join(pi.cwd, "main.go"), `type T struct {\n${claims}\n`);
+	const args = { path: "main.go", edits: [{ oldText: "type T", newText: "type U" }] };
+	pi.faux.setResponses([fauxAssistantMessage(fauxToolCall("edit", args, { id: "e1" })), fauxAssistantMessage("Edited.")]);
+	await pi.session.prompt("edit it");
+	const result = pi.session.messages.find((m: any) => m.role === "toolResult");
+	const context = { toolCallId: "e1", args, expanded: false, isError: false, isPartial: false, executionStarted: true, invalidate() {} };
+
+	const lines = plain(pi.runner.resolveToolRenderers("edit", () => undefined)!.renderResult!(result as any, { expanded: false, isPartial: false }, theme, context as any).render(200));
+	assert.deepEqual(lines.slice(1).map((line) => line.trim()), ["1 - type T struct {", "1 + type U struct {", `2       ${claims.trim()}`]);
+	await pi.dispose();
+});
+
 test("with pi-background, a command that can move to the background says so under its row", async () => {
 	const pi = await startPi({
 		extensions: [...extensions, "packages/pi-background/extensions/background.ts"],
